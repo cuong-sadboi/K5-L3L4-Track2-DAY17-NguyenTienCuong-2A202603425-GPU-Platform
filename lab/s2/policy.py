@@ -50,15 +50,45 @@ def policy_cpu(obs: Obs, mem: dict) -> int:
 
 
 def policy_queue(obs: Obs, mem: dict) -> int:
-    """TODO (section 2, stage 6): scale on the work that is waiting, not on CPU.
+    """Scale on observed arrival rate + queued backlog, accounting for cold start and hysteresis."""
+    current = obs.ready + obs.starting
+    cap = max(obs.capacity, 1e-6)
 
-    Things a good answer thinks about (no formula given on purpose):
-      * how much work one worker clears per decision interval
-      * workers that are still starting will help soon, but not now
-      * a burst that lasts less than one cold start
-      * scaling down too eagerly, then paying the cold start again
-    """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    prev_t = mem.get("prev_t")
+    prev_waiting = mem.get("prev_waiting", 0)
+    if prev_t is None:
+        lam_inst = float(obs.running + obs.waiting)
+        lam_ema = lam_inst
+    else:
+        dt = max(1.0, obs.t - prev_t)
+        if obs.waiting > 0 or prev_waiting > 0:
+            lam_inst = max(0.0, obs.running + (obs.waiting - prev_waiting) / dt)
+        else:
+            lam_inst = float(obs.running)
+        lam_ema = 0.65 * lam_inst + 0.35 * mem.get("lam_ema", lam_inst)
+
+    mem["prev_t"] = obs.t
+    mem["prev_waiting"] = obs.waiting
+    mem["lam_ema"] = lam_ema
+
+    rho = 0.80
+    drain_s = max(float(DECIDE_EVERY), 0.35 * obs.cold_s)
+    need_rate = max(lam_ema, lam_inst * 0.9) / rho + obs.waiting / drain_s
+    raw_desired = max(MIN_WORKERS, math.ceil(need_rate / cap))
+
+    hold_window = max(15.0, min(30.0, 0.75 * obs.cold_s))
+    recs = mem.setdefault("recs", [])
+    recs.append((obs.t, raw_desired))
+    mem["recs"] = recs = [(t, d) for t, d in recs if obs.t - t <= hold_window]
+
+    desired = raw_desired
+    if raw_desired < current:
+        if obs.waiting > 0:
+            desired = max(raw_desired, math.ceil(lam_ema / cap))
+        else:
+            desired = max(d for _, d in recs)
+
+    return max(MIN_WORKERS, min(MAX_WORKERS, desired))
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}
