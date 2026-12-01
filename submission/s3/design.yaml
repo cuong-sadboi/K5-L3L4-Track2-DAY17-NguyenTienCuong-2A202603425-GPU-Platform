@@ -1,0 +1,55 @@
+# Section 3 · machine-readable half of your design. The checker recomputes every number here.
+# Your DESIGN file (Markdown, PDF, slides, a drawn diagram — your choice) explains WHY.
+app:
+  name: "LogiX-VN 100x Sorting-Station Parcel Classifier"
+  one_line: "Real-time conveyor camera parcel classification scaled across 100 sorting hubs nationwide."
+load:
+  peak_rps: 12000
+  peak_to_avg: 4.0
+  slo_p95_ms: 200
+  assumption_why: "100 sorting hubs x 12 conveyor lanes x 10 parcels/s during flash-sale peak (4x average 3,000 rps); 200 ms p95 SLO ensures classification completes before physical diverter arm actuation."
+tiers:
+  - name: "ingest-gateway"
+    kind: "Deployment"
+    bound: "io"
+    load_share: 1.0
+    per_replica_rps: 1000
+    target_util: 0.7
+    replicas_peak: 18
+    replicas_min: 4
+    latency_s: 0.015
+    in_flight: 180.0
+    cold_start_s: 5.0
+    scale_signal: "concurrency"
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: "parcel-classifier-gpu"
+    kind: "Deployment"
+    bound: "gpu"
+    load_share: 1.0
+    per_replica_rps: 4500
+    target_util: 0.7
+    replicas_peak: 4
+    replicas_min: 2
+    latency_s: 0.025
+    in_flight: 300.0
+    cold_start_s: 15.0
+    scale_signal: "queue_depth"
+    gpu: {type: "NVIDIA-T4", per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1: {X_gpu_img_s: 18953.80673342995, T_cold_s: 0.3700944999582134}
+  from_s2: {queue_policy_p95_wait_s: 1, cpu_policy_p95_wait_s: 206}
+cost:
+  gpu_hour_usd: 0.526
+  gpu_hours_per_day_min: 48.0
+  gpu_hours_per_day_peak: 96.0
+  usd_per_1k_requests: 0.000122
+failure_modes:
+  - what: "Flash-sale burst exceeds headroom (lambda * T_cold) while newly scheduled GPU pods are Running but not yet Ready."
+    detect: "Prometheus alert on parcel_queue_depth > 3000 or p95_queue_wait_s > 1.5s for 10s, plus kube_pod_status_ready == 0."
+    respond: "Keep warm standby replicas (min=2), route overflow via edge downsampling / dynamic batch cap up to 256, and trigger queue-depth pre-scaling."
+  - what: "Corrupted or oversized camera frame from a misconfigured sorting hub triggers decode error or GPU OOM."
+    detect: "Spike in ingest HTTP 415/422 rate and GPU worker container OOMKilled / CUDA error counter."
+    respond: "Validate image dimensions and byte size at ingest-gateway before queuing; dead-letter invalid frames and fallback parcel to manual belt lane."
+  - what: "Regional mega-hub traffic spike (e.g. HCM depot) creates shard hotspot and starves one queue partition."
+    detect: "Per-partition consumer lag skew > 1.25x median and p95_wait_s divergence across shards."
+    respond: "Shard by full parcel_id with deterministic hash (as verified in S2) instead of depot prefix, and rebalance consumer pods."

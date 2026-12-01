@@ -1,0 +1,38 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-classifier-queue-scaler
+spec:
+  scaleTargetRef:
+    name: parcel-classifier-gpu
+  pollingInterval: 5
+  cooldownPeriod: 60
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-server.monitoring.svc.cluster.local:9090
+        metricName: parcel_queue_depth
+        query: sum(parcel_ingest_queue_depth{service="parcel-classifier-gpu"})
+        threshold: "1500"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ingest-gateway-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ingest-gateway
+  minReplicas: 4
+  maxReplicas: 18
+  metrics:
+    - type: Pods
+      pods:
+        metric:
+          name: http_requests_in_flight
+        target:
+          type: AverageValue
+          averageValue: "20"
