@@ -4,10 +4,10 @@
 
 * **Họ và tên:** Nguyễn Tiến Cường
 * **MSSV:** `2A202603425`
-* **Lớp:** *[Điền mã lớp K5 của bạn]*
-* **Email:** `cuongdelldz@gmail.com`
+* **Lớp:** `L3A`
+* **Email:** `cuong15122004@gmail.com`
 * **Link repo bài nộp:** https://github.com/cuong-sadboi/K5-L3L4-Track2-DAY17-NguyenTienCuong-2A202603425-GPU-Platform
-* **Ngày học Day17 theo lịch lớp:** *[Điền ngày học Day17 theo lịch lớp]*
+* **Ngày học Day17 theo lịch lớp:** 01/12/2026
 * **Môi trường S1 và laptop S2:** Chạy đồng nhất cả 3 phần trên máy laptop cá nhân (`Windows 10`, `Python 3.11.9`, CPU 8 luồng logic, GPU `NVIDIA GeForce RTX 3050 Ti Laptop GPU` `4096 MiB`, Driver `551.76`, CUDA `12.4`, `PyTorch 2.6.0+cu124`).
 * **Nguồn S1:** Số đo thực tế trên GPU local thật (`valid: true` trong [results/s1.json](../../results/s1.json)), **không** dùng fixture dự phòng.
 
