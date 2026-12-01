@@ -25,8 +25,8 @@ from torchvision.transforms.v2 import functional as TF
 from lab.common import DATA
 
 IMAGE_SIZE = 64          # the camera crop size used at the sorting station
-BATCH_SIZE = 16
-INFER_BATCH = 16
+BATCH_SIZE = 64
+INFER_BATCH = 256
 NUM_WORKERS = 0
 MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
 
@@ -94,7 +94,7 @@ def build_model() -> torch.nn.Module:
 
 
 def make_optimizer(model):
-    return torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9, weight_decay=5e-4)
+    return torch.optim.SGD(model.parameters(), lr=0.10, momentum=0.9, weight_decay=5e-4)
 
 
 def train_loader():
