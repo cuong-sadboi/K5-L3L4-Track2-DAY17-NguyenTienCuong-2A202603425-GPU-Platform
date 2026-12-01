@@ -30,6 +30,9 @@ INFER_BATCH = 256
 NUM_WORKERS = 0
 MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
 
+if torch.cuda.is_available():
+    torch.backends.cudnn.benchmark = True
+
 _DATA_CACHE: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
 _NORM_CACHE: dict[tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor]] = {}
 
@@ -64,6 +67,8 @@ def _preprocess_on_device(x: torch.Tensor) -> torch.Tensor:
             )
         mean, std = _norm_tensors(x.device, x.dtype)
         x = (x - mean) / std
+    if x.ndim == 4:
+        x = x.contiguous(memory_format=torch.channels_last)
     return x
 
 
@@ -120,6 +125,9 @@ def infer_loader():
 
 
 def train_one_epoch(model, opt, loader, device) -> list[float]:
+    use_amp = device.type == "cuda"
+    model = model.to(memory_format=torch.channels_last)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     model.train()
     loss_tensors = []
     for x, y in loader:
@@ -127,9 +135,11 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
         y = y.to(device, non_blocking=True)
         x = _preprocess_on_device(x)
         opt.zero_grad(set_to_none=True)
-        loss = F.cross_entropy(model(x), y)
-        loss.backward()
-        opt.step()
+        with torch.amp.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+            loss = F.cross_entropy(model(x), y)
+        scaler.scale(loss).backward()
+        scaler.step(opt)
+        scaler.update()
         loss_tensors.append(loss.detach())
     losses = torch.stack(loss_tensors).cpu().tolist()
     print(f"  epoch done ({len(losses)} steps)  tail_mean {float(np.mean(losses[int(len(losses) * 0.8):])):.3f}")
@@ -137,10 +147,11 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
 
 
 def prepare_for_inference(model, device):
-    return model.to(device).eval()
+    return model.to(device=device, memory_format=torch.channels_last).eval()
 
 
 @torch.no_grad()
 def infer_step(model, x):
     x = _preprocess_on_device(x)
-    return model(x)
+    with torch.amp.autocast(device_type=x.device.type, dtype=torch.float16, enabled=(x.device.type == "cuda")):
+        return model(x)
