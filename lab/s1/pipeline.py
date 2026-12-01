@@ -19,30 +19,74 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import torchvision
-import torchvision.transforms as T
-from PIL import Image
+from torchvision.transforms import InterpolationMode
+from torchvision.transforms.v2 import functional as TF
 
 from lab.common import DATA
 
 IMAGE_SIZE = 64          # the camera crop size used at the sorting station
 BATCH_SIZE = 16
 INFER_BATCH = 16
-NUM_WORKERS = 4
+NUM_WORKERS = 0
 MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
+
+_DATA_CACHE: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+_NORM_CACHE: dict[tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _load_split(split: str) -> tuple[torch.Tensor, torch.Tensor]:
+    if split not in _DATA_CACHE:
+        with np.load(DATA / "cifar10k.npz") as d:
+            x = torch.from_numpy(np.ascontiguousarray(d[f"x_{split}"])).permute(0, 3, 1, 2).contiguous()
+            y = torch.from_numpy(np.asarray(d[f"y_{split}"], dtype=np.int64))
+        _DATA_CACHE[split] = (x, y)
+    return _DATA_CACHE[split]
+
+
+def _norm_tensors(device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    key = (device, dtype)
+    if key not in _NORM_CACHE:
+        mean = torch.tensor(MEAN, device=device, dtype=dtype).view(1, 3, 1, 1)
+        std = torch.tensor(STD, device=device, dtype=dtype).view(1, 3, 1, 1)
+        _NORM_CACHE[key] = (mean, std)
+    return _NORM_CACHE[key]
+
+
+def _preprocess_on_device(x: torch.Tensor) -> torch.Tensor:
+    if x.dtype == torch.uint8:
+        x = x.to(dtype=torch.float32).mul_(1.0 / 255.0)
+        if x.shape[-2:] != (IMAGE_SIZE, IMAGE_SIZE):
+            x = TF.resize(
+                x,
+                [IMAGE_SIZE, IMAGE_SIZE],
+                interpolation=InterpolationMode.BILINEAR,
+                antialias=True,
+            )
+        mean, std = _norm_tensors(x.device, x.dtype)
+        x = (x - mean) / std
+    return x
+
+
+def _collate_batch(batch):
+    if isinstance(batch, tuple):
+        return batch
+    xs = torch.stack([item[0] for item in batch])
+    ys = torch.tensor([item[1] for item in batch], dtype=torch.long)
+    return xs, ys
 
 
 class ParcelImages(torch.utils.data.Dataset):
     def __init__(self, split: str):
-        d = np.load(DATA / "cifar10k.npz")
-        self.x, self.y = d[f"x_{split}"], d[f"y_{split}"]
-        self.tf = T.Compose([T.ToTensor(), T.Normalize(MEAN, STD)])
+        self.x, self.y = _load_split(split)
 
     def __len__(self):
         return len(self.y)
 
     def __getitem__(self, i):
-        img = Image.fromarray(self.x[i]).resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR)
-        return self.tf(img), int(self.y[i])
+        return self.x[i], self.y[i]
+
+    def __getitems__(self, indices):
+        return self.x[indices], self.y[indices]
 
 
 def build_model() -> torch.nn.Module:
@@ -54,27 +98,41 @@ def make_optimizer(model):
 
 
 def train_loader():
-    return torch.utils.data.DataLoader(ParcelImages("train"), batch_size=BATCH_SIZE,
-                                       shuffle=True, num_workers=NUM_WORKERS)
+    return torch.utils.data.DataLoader(
+        ParcelImages("train"),
+        batch_size=BATCH_SIZE,
+        shuffle=True,
+        num_workers=NUM_WORKERS,
+        pin_memory=torch.cuda.is_available(),
+        collate_fn=_collate_batch,
+    )
 
 
 def infer_loader():
-    return torch.utils.data.DataLoader(ParcelImages("test"), batch_size=INFER_BATCH,
-                                       shuffle=False, num_workers=NUM_WORKERS)
+    return torch.utils.data.DataLoader(
+        ParcelImages("test"),
+        batch_size=INFER_BATCH,
+        shuffle=False,
+        num_workers=NUM_WORKERS,
+        pin_memory=torch.cuda.is_available(),
+        collate_fn=_collate_batch,
+    )
 
 
 def train_one_epoch(model, opt, loader, device) -> list[float]:
     model.train()
-    losses = []
-    for step, (x, y) in enumerate(loader):
-        x, y = x.to(device), y.to(device)
+    loss_tensors = []
+    for x, y in loader:
+        x = x.to(device, non_blocking=True)
+        y = y.to(device, non_blocking=True)
+        x = _preprocess_on_device(x)
+        opt.zero_grad(set_to_none=True)
         loss = F.cross_entropy(model(x), y)
-        opt.zero_grad()
         loss.backward()
         opt.step()
-        losses.append(loss.item())
-        if step % 100 == 0:
-            print(f"  step {step:4d}  loss {np.mean(losses[-100:]):.3f}")
+        loss_tensors.append(loss.detach())
+    losses = torch.stack(loss_tensors).cpu().tolist()
+    print(f"  epoch done ({len(losses)} steps)  tail_mean {float(np.mean(losses[int(len(losses) * 0.8):])):.3f}")
     return losses
 
 
@@ -84,4 +142,5 @@ def prepare_for_inference(model, device):
 
 @torch.no_grad()
 def infer_step(model, x):
+    x = _preprocess_on_device(x)
     return model(x)
