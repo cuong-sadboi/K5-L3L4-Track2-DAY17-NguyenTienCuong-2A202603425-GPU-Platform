@@ -1,0 +1,36 @@
+{
+  "w": "w1",
+  "mode": "processes",
+  "seconds": {
+    "1": 2.5446987999603152,
+    "2": 1.7291617000009865,
+    "4": 1.4711890999460593,
+    "8": 1.6556374999927357
+  },
+  "time": 1796130757.3220167,
+  "fingerprint": {
+    "python": "3.11.9",
+    "os": "Windows 10",
+    "machine": "AMD64",
+    "cpu_count": 8,
+    "node_hash": "12479745e936",
+    "time": 1796130757.349151,
+    "nvidia_smi": {
+      "name": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+      "driver": "551.76",
+      "memory": "4096 MiB",
+      "uuid_hash": "580b738bd252"
+    },
+    "torch": "2.6.0+cu124",
+    "torch_cuda": "12.4",
+    "torch_hip": null,
+    "cuda_available": true,
+    "gpu": "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
+    "capability": [
+      8,
+      6
+    ],
+    "cudnn": 90100,
+    "mps_available": false
+  }
+}
